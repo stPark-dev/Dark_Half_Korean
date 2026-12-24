@@ -141,7 +141,9 @@ def main(orig_p, new_p, tsv):
     HW_R = patch_hwfont.written_range(orig)
     # 컷신: 타일맵 스트림과 엔트리 28 의 글꼴 블록 12개
     CUT_R = cutscene.written_range(orig)
-    CRY_R = [(crytbl.DATA, crytbl.LIMIT), (montbl.LO, montbl.HI)]
+    import lines05
+    CRY_R = ([(crytbl.DATA, crytbl.LIMIT), (montbl.LO, montbl.HI)]
+             + lines05.written_range(orig))
     MENU_R = []
     for a in {addr for addr, _, _ in patch_menu.GLYPHS}:
         cap = patch_menu.block_limit(orig, a)
@@ -243,13 +245,7 @@ def main(orig_p, new_p, tsv):
 
     # 메뉴 폰트는 압축이라 바이트 비교가 안 된다. 풀어서 타일을 비교한다.
     import gfx, menufont
-    mbad = []
-    for addr, tile, ch in patch_menu.GLYPHS:
-        buf = bytearray(gfx.unpack(bytes(new), addr))
-        want = bytearray(0x400); menufont.put(want, tile, menufont.render(ch))
-        idx = [tile*32 + k for k in range(32)] + [(tile+16)*32 + k for k in range(32)]
-        if any(buf[i] != want[i] for i in idx if i < 0x400):
-            mbad.append((hex(addr), tile, ch))
+    mbad = patch_menu.verify(new, orig)
     print(f"[11] 메뉴 폰트 글리프 {len(patch_menu.GLYPHS)}개: 불일치 {len(mbad)}개"
           + (f" {mbad[:3]}" if mbad else ""))
     fail += len(mbad)
@@ -382,6 +378,11 @@ def main(orig_p, new_p, tsv):
     print(f"[20] 몬스터·화자 이름 {nk}개: 불일치 {len(mnbad)}개"
           + (f" {mnbad[:3]}" if mnbad else ""))
     fail += len(mnbad)
+
+    lbad = lines05.verify(new, orig, codes, tbl)
+    print(f"[21] 뱅크 05 대사 {len(lines05.LINES)}줄: 불일치 {len(lbad)}개"
+          + (f" {lbad[:3]}" if lbad else ""))
+    fail += len(lbad)
 
     print("\n" + ("전부 통과" if not fail else f"실패 {fail}건"))
     return 1 if fail else 0
