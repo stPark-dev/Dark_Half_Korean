@@ -222,15 +222,13 @@ WORDS = [
 ]
 
 
-# 칸이 모자라 **접미어 공유를 그대로 쓰는** 엔트리. 앞머리만 적는다.
-# 나머지 <EE> 엔트리는 이름을 통째로 적고 <EE> 를 빈 문자열로 보낸다.
+# 칸이 모자라 **접미어 공유를 그대로 쓰는** 엔트리. 앞머리만 적고 <EE> 꼬리는
+# 원래 자리에 둔다. 나머지는 이름 바로 뒤에서 끝낸다(_body).
 #
-# 왜 이렇게 하나 — <EE> 를 한국어 바로 뒤로 당기면 뒤에 남는 칸이 **유령
-# 엔트리**가 된다. 이 표에는 포인터 표가 없어(뱅크04 를 훑어도 엔트리 시작을
-# 가리키는 워드가 0개다) 게임이 순차로 세는 것으로 봐야 하고, 그러면 4.29 의
-# 화면 붕괴와 같은 부류가 된다. 그래서 **<EE> 는 원래 자리(엔트리 끝)에 두고**
-# 남는 칸은 한국어와 <EE> 사이에 공백으로 채운다 — 점프가 일어난 뒤라 화면에
-# 안 나온다.
+# 한때 「이 표에는 포인터 표가 없다」고 보고 순차 주사를 걱정해 남는 칸을 이름
+# 뒤 공백으로 채웠다. 틀렸다 — 엔진 $C0:9271·$C0:9293 이 $C4:F46F·$C4:F56F 의
+# 포인터 표로 읽고, 107 엔트리가 전부 거기서 가리켜진다. 그 공백이 그려져
+# 「노모      을 / 동료로！」 처럼 벌어졌다 (playtest.py 로 확인).
 JUMP_KEEP = {0x04f71e, 0x04f784, 0x04f78f, 0x04f7b8,
              0x04f7d6, 0x04f7e2, 0x04f7ee, 0x04f83c,
              # A안에서 더한 것 — 앞머리 한 글자만 있고 나머지가 전부 꼬리인
@@ -253,43 +251,33 @@ def texts():
     return [kr for _, kr in WORDS if kr]
 
 
+def _body(raw, s, b):
+    """엔트리에 쓸 바이트. 안 맞으면 None. 이름 뒤 채움은 그려지지 않는다."""
+    tail = raw[-3:] if raw[-3:-1] and raw[-3] == 0xEE else None
+    if s in JUMP_KEEP:
+        return b + tail if len(b) + 3 == len(raw) else None
+    end = bytes([0xEE, EMPTY & 0xFF, EMPTY >> 8 & 0xFF]) if tail else b"\xff"
+    if len(b) + len(end) > len(raw): return None
+    return b + end + b"\x20" * (len(raw) - len(b) - len(end))
+
+
 def apply(rom, codes, tbl):
-    """제자리 삽입. <EE> 로 끝나는 엔트리는 그 3바이트를 지킨다."""
+    """제자리 삽입. 엔트리 시작 주소는 바뀌지 않는다."""
     import krcodec
     rom = bytearray(rom); over = []
     for (s, e), (_, kr) in zip(bounds(bytes(rom)), WORDS):
         if not kr: continue
-        raw = bytes(rom[s:e])
-        tail = raw[-3:] if raw[-3:-1] and raw[-3] == 0xEE else None
-        cap = (e - s - 3) if tail else (e - s - 1)      # 종료자/꼬리 몫
         b = krcodec.encode(kr, codes, tbl)
-        if len(b) > cap: over.append((s, kr, len(b), cap)); continue
-        if tail:
-            t = tail if s in JUMP_KEEP else bytes([0xEE, EMPTY & 0xFF, (EMPTY >> 8) & 0xFF])
-            if s in JUMP_KEEP and len(b) != cap:
-                over.append((s, kr, len(b), cap)); continue    # 앞머리는 딱 맞아야 한다
-            rom[s:e] = b + bytes([0x20]) * (cap - len(b)) + t
-        else:
-            rom[s:e] = b + bytes([0x20]) * (cap - len(b)) + bytes([0xFF])
+        body = _body(bytes(rom[s:e]), s, b)
+        if body is None: over.append((s, kr, len(b), e - s)); continue
+        rom[s:e] = body
     return bytes(rom), over
 
 
 def verify(new, orig, codes, tbl):
     import krcodec
-    bad = []
-    for (s, e), (_, kr) in zip(bounds(orig), WORDS):
-        if not kr: continue
-        raw = orig[s:e]
-        tail = raw[-3:] if raw[-3:-1] and raw[-3] == 0xEE else None
-        cap = (e - s - 3) if tail else (e - s - 1)
-        want = krcodec.encode(kr, codes, tbl)
-        if tail:
-            t = tail if s in JUMP_KEEP else bytes([0xEE, EMPTY & 0xFF, (EMPTY >> 8) & 0xFF])
-            exp = want + bytes([0x20]) * (cap - len(want)) + t
-        else:
-            exp = want + bytes([0x20]) * (cap - len(want)) + bytes([0xFF])
-        if bytes(new[s:e]) != exp: bad.append((s, kr))
-    return bad
+    return [(s, kr) for (s, e), (_, kr) in zip(bounds(orig), WORDS)
+            if kr and bytes(new[s:e]) != _body(orig[s:e], s, krcodec.encode(kr, codes, tbl))]
 
 
 if __name__ == "__main__":

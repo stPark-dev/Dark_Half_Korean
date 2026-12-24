@@ -2,7 +2,8 @@
 """자동 실기 — 대사를 실제 렌더러로 전수 표시하고 화면 글자를 되읽는다.
 
 usage:
-  playtest.py force <원본.sfc> <한글.sfc> <codes.json> <출력폴더> [작업수]
+  playtest.py force  <원본.sfc> <한글.sfc> <codes.json> <출력폴더> [작업수]
+  playtest.py report <원본.sfc> <한글.sfc> <codes.json> <출력폴더>
 
 ## 어떻게 띄우나 (강제 표시)
 
@@ -32,6 +33,7 @@ from emu import Emu
 PROBE = 0x0455                  # 도입부 첫 대사의 번호
 HOOK16, HOOK8 = 0xF380, 0xF3D0  # 뱅크 $C0 빈 공간
 LOGN, LOG = 0x1EFFE, 0x1F000    # WRAM 오프셋 ($7F:EFFE, $7F:F000)
+WRAM_SRC = 0x3E0000             # 기록된 주소가 이 위면 롬이 아니다
 MAX_FRAMES = 6000
 DP = 0x200                      # 직접 페이지 (WRAM 오프셋)
 
@@ -188,10 +190,79 @@ def sweep(path, addrs, outdir, jobs):
     return out
 
 
+def glyph_map(codes):
+    """codes.json -> {글리프 인덱스: 음절}. 대사 폰트의 16x16 만."""
+    hi = {0xF4: 0, 0xF5: 1, 0xF6: 2, 0xF7: 3, 0x5D: 4, 0xD5: 5}
+    out = {}
+    for ch, h in codes.items():
+        b = bytes.fromhex(h)
+        out[b[0] if len(b) == 1 else hi[b[0]] << 8 | b[1]] = ch
+    return out
+
+
+def text_of(page, gm, tbl):
+    """쪽의 글자를 줄 단위 문자열로. 모르는 글리프는 [xxx]."""
+    lines, last = [], None
+    for g, x, y, _, mode in page["cells"]:
+        if last is None or y != last[1] or x <= last[0]:
+            lines.append(" " * (x // 2))
+        lines[-1] += gm.get(g) or tbl.get(g) or f"[{g:03x}]"
+        last = (x, y)
+    return lines
+
+
+def wraps(page, rom, gm):
+    """엔진이 자동으로 줄을 바꾼 자리 [(앞 글자, 뒷 글자)] — 원문에 개행이 없는데
+    줄이 바뀐 곳. 16x16 글자만 본다."""
+    out, prev = [], None
+    for c in page["cells"]:
+        g, x, y, src, mode = c
+        if prev and mode & 0x80 and prev[4] & 0x80 and x == 0 and prev[1] + 2 >= page["win"][2]:
+            start = src - (2 if g > 0xFF else 1)
+            # 숫자는 WRAM 에서 읽는다 — 롬 바이트로 판정할 수 없다
+            at = [i for i in (prev[3], start - 1) if i < WRAM_SRC]
+            if not any(rom[i] in (0xE3, 0xF1) for i in at):
+                out.append((gm.get(prev[0], " "), gm.get(g, " ")))
+        prev = c
+    return out
+
+
+def report(orig, kr, codes, out):
+    from dump import load_tbl
+    here = os.path.dirname(os.path.abspath(__file__))
+    tbl = {i: " " if i == 0x20 else c for i, c in load_tbl(os.path.join(here, "darkhalf.tbl")).items()
+           if isinstance(i, int)}
+    gm = glyph_map(json.load(open(codes, encoding="utf-8")))
+    rom = open(kr, "rb").read()
+    K = json.load(open(os.path.join(out, "kr", "log.json")))
+    J = json.load(open(os.path.join(out, "jp", "log.json")))
+    segs = {}
+    for l in open(os.path.join(here, "script_main.tsv"), encoding="utf-8"):
+        if l[0] != "#":
+            c = l.split("\t")
+            segs[int(c[2], 16)] = c[0]
+    ends = [k for k in K if K[k]["end"] != J[k]["end"]]
+    print(f"종료 상태가 원본과 다른 대사 {len(ends)}개 {ends}")
+    with open(os.path.join(out, "transcript.txt"), "w", encoding="utf-8") as f:
+        n = 0
+        for k, r in K.items():
+            f.write(f"== #{segs.get(int(k, 16), '?')} {k} {r['end']}\n")
+            for i, p in enumerate(r["pages"]):
+                w = wraps(p, rom, gm)
+                broken = [a + "/" + b for a, b in w if a != " " and b != " "]
+                n += bool(broken)
+                f.write(f"-- {i} {p['wait']}" + (f"  !단어끊김 {broken}" if broken else
+                                                 "  !자동줄바꿈" if w else "") + "\n")
+                f.write("\n".join(text_of(p, gm, tbl)) + "\n")
+    print(f"단어 중간에서 끊긴 쪽 {n}개 -> {out}/transcript.txt")
+
+
 def main(argv):
-    if len(argv) < 5 or argv[0] != "force":
+    if len(argv) < 5 or argv[0] not in ("force", "report"):
         raise SystemExit(__doc__)
-    orig, kr, _codes, out = argv[1:5]
+    orig, kr, codes, out = argv[1:5]
+    if argv[0] == "report":
+        return report(orig, kr, codes, out)
     jobs = int(argv[5]) if len(argv) > 5 else os.cpu_count() or 2
     addrs = sorted(targets(open(orig, "rb").read()))
     for tag, path in (("kr", kr), ("jp", orig)):
@@ -200,6 +271,7 @@ def main(argv):
         for r in res.values():
             ends[r["end"]] = ends.get(r["end"], 0) + 1
         print(tag, len(res), "대사", sum(len(r["pages"]) for r in res.values()), "쪽", ends)
+    report(orig, kr, codes, out)
 
 
 if __name__ == "__main__":

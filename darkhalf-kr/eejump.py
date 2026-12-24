@@ -33,6 +33,7 @@ import krcodec
 from dump import DAKU, CTRL
 
 # 이름표·목록 구간은 각자의 모듈(nametbl·montbl)이 <EE> 를 정본으로 다룬다.
+ITEMS = (0x04f137, 0x04f3d3)       # 아이템·장비 이름 (TSV 가 정본)
 OWNED = [(0x04f137, 0x04f470), (0x04f672, 0x04f8f9)]
 
 # 앞 명령의 **인자**로 들어간 0xEE. 점프로 보면 착지점이 문맥에 안 맞는다.
@@ -293,6 +294,9 @@ def pad(addr, cap, text, codes, tbl):
     if gap >= 3 and 0xFF not in (end & 0xFF, (end >> 8) & 0xFF):
         jump = bytes([0xEE, end & 0xFF, (end >> 8) & 0xFF]) + b"\x20" * (gap - 3)
         return b[:at] + jump + b[at:], at, gap if tail else 0
+    if gap == 2 and ITEMS[0] <= addr < ITEMS[1]:
+        # 아이템 이름은 포인터 표($04:0260)로 읽는다 — 이름 바로 뒤에서 끝낸다
+        return b + b"\xff\x20", len(b), 0
     if "<ED>界" in text or "<E9>Ａ<03>" in text:
         # 메뉴 창(<ED>界 항목·<E9>Ａ 선택지)은 1~2칸을 공백으로 두면 어디든 창이
         # 깨진다. 창 닫기 뒤에 두면 테두리 위에 그려지고(루큐 전투), 항목 안에

@@ -385,6 +385,14 @@ def main(orig_p, new_p, tsv):
           + (f" {mnbad[:3]}" if mnbad else ""))
     fail += len(mnbad)
 
+    # [21] 제어 명령의 인자까지 원문과 같은가. 이름표 구간의 <EE> 는 공유 꼬리를
+    # 일부러 옮긴 것이라 [16] 이 본다.
+    import ctrlargs
+    cabad = [x for x in ctrlargs.check(rows, codes, tbl)
+             if not eejump._owned(int(rows[int(x[0])][2], 16))]
+    print(f"[21] 제어 명령 인자: 불일치 {len(cabad)}개" + (f" {cabad[:3]}" if cabad else ""))
+    fail += len(cabad)
+
     print("\n" + ("전부 통과" if not fail else f"실패 {fail}건"))
     return 1 if fail else 0
 

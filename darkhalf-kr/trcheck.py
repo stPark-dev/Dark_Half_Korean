@@ -204,6 +204,8 @@ def report(tsv, worst=12):
         for m in ORPHAN.finditer(t):
             if m.end() == len(t) and orig_last.get(i) == int(m.group(1), 16):
                 continue                      # 원문 구조 보존
+            if re.search(r'<F0>と[^<]$', t[:m.start()]):
+                continue                      # 호출 <F0>と lo hi 의 주소 상위 바이트다
             lo, hi = max(0, m.start()-10), min(len(t), m.end()+10)
             orphan.append((i, m.group(), t[lo:hi]))
     if orphan:
