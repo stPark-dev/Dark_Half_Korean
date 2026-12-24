@@ -139,6 +139,7 @@ def main(rom_path):
             test_pad_position(rom_path, o)
             test_battle_tail(rom_path, o)
             test_branch_targets(rom_path, o)
+            test_font8_distinct()
 
     test_readable_safe(rom_path)
     test_readable_roundtrip(rom_path)
@@ -309,6 +310,20 @@ def test_battle_tail(rom_path, kr_path):
             j = i + 2 if orig[i+1] == 0x3F else a + L
             if kr[i:j] != orig[i:j] or kr[a+L] != orig[a+L]: bad.append(hex(a))
     check(f"전투 개시·분기 표 {n}곳 꼬리가 원본과 같은 주소·바이트", n and not bad, f"{len(bad)}곳 {bad}")
+
+def test_font8_distinct():
+    """[16] 8x8 글꼴에서 ㄹ/ㅌ, ㅎ/ㅊ 이 구별되는가.
+
+    「르」와 「트」, 「호」와 「초」가 한 픽셀 차이라 상태창의 「파르코」「호세」가
+    「파트코」「초세」로 읽혔다.
+    """
+    import hangul8
+    def dist(a, b):
+        return sum(x != y for r, s in zip(hangul8.glyph(a), hangul8.glyph(b)) for x, y in zip(r, s))
+    print("[16] 8x8 글꼴 헷갈리는 초성")
+    near = [p for p in ("르트", "로토", "루투", "료툐", "호초", "후추", "흐츠") if dist(*p) < 2]
+    check("ㄹ/ㅌ · ㅎ/ㅊ 가 두 픽셀 이상 다르다", not near, " ".join(near))
+
 
 def test_word_padding(rom_path, kr_path):
     """단어표의 남는 칸이 화면에 공백으로 찍히지 않아야 한다.

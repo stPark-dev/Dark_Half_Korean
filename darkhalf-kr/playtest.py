@@ -4,6 +4,7 @@
 usage:
   playtest.py force  <원본.sfc> <한글.sfc> <codes.json> <출력폴더> [작업수]
   playtest.py report <원본.sfc> <한글.sfc> <codes.json> <출력폴더>
+  playtest.py explore <롬.sfc> <출력폴더> [화면수]
 
 ## 어떻게 띄우나 (강제 표시)
 
@@ -15,6 +16,12 @@ usage:
 「강제 표시」는 그 대사가 게임에서 그 창으로 뜬다는 증거가 아니다. 렌더러가
 그 바이트를 어떻게 그리는지에 대한 증거다. 메뉴·전투용 문자열은 실제 창이
 달라 넘침 판정에서 뺀다.
+
+## 실제 도달 (explore)
+
+롬을 고치지 않고 전원부터 버튼만 눌러 도입부를 지나 조작 가능한 필드까지 간
+뒤, 버튼을 하나씩 눌러 새 화면을 너비 우선으로 모은다. 한글판과 원본에 같은
+순서로 돌려 견준다. 파일 이름이 누른 버튼 순서다.
 
 ## 어떻게 되읽나
 
@@ -257,7 +264,32 @@ def report(orig, kr, codes, out):
     print(f"단어 중간에서 끊긴 쪽 {n}개 -> {out}/transcript.txt")
 
 
+BUTTONS = ("a", "b", "up", "down", "left", "right", "l", "r", "x", "y")
+
+
+def explore(path, out, limit=70):
+    """실제 입력만으로 메뉴 화면을 모은다. 본 화면은 다시 세지 않는다."""
+    os.makedirs(out, exist_ok=True)
+    e = Emu(); e.load(open(path, "rb").read())
+    for f in range(12000):                      # 도입부: START 로 시작, A 로 넘김
+        key = "start" if 300 < f < 1200 and f % 60 < 3 else "a" if 30 <= f % 60 < 33 else None
+        e.step(1, *((key,) if key else ()))
+    seen, queue, n = set(), [("field", e.save())], 0
+    while queue and n < limit:
+        name, st = queue.pop(0)
+        for b in ("y",) if name == "field" else BUTTONS:
+            e.restore(st); e.tap(b, 3, 70)
+            im = e.image(); k = im.crop((0, 30, 256, 224)).tobytes()
+            if k in seen or n >= limit: continue
+            seen.add(k); n += 1
+            im.save(os.path.join(out, f"{n:03d}_{name}-{b}.png"))
+            queue.append((f"{name}-{b}", e.save()))
+    print(f"실제 입력으로 도달한 화면 {n}개 -> {out}")
+
+
 def main(argv):
+    if len(argv) >= 3 and argv[0] == "explore":
+        return explore(argv[1], argv[2], int(argv[3]) if len(argv) > 3 else 70)
     if len(argv) < 5 or argv[0] not in ("force", "report"):
         raise SystemExit(__doc__)
     orig, kr, codes, out = argv[1:5]
