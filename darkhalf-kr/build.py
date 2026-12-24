@@ -32,6 +32,7 @@ import opening
 import patch_hwfont
 import cutscene
 import crytbl
+import lines05
 import montbl
 import eejump
 from dump import load_tbl
@@ -91,7 +92,8 @@ def plan(orig, rows, t):
     # 넘겨 우선 배정 대상에 들어가게 한다.
     pairs = (dlg + [(cap, txt) for _, cap, txt in desc_items]
              + words.pairs(orig) + nametbl.pairs(orig) + patch_ending.pairs()
-             + patch_opt.pairs() + crytbl.pairs(orig) + montbl.pairs(orig))
+             + patch_opt.pairs() + crytbl.pairs(orig) + montbl.pairs(orig)
+             + lines05.pairs(orig))
 
     # 표 항목이 원본 칸에 안 들어가면, 그 항목의 음절만 절대 우선으로 돌려
     # 다시 배정한다. 실패가 없어질 때까지 반복하므로 필요한 최소만 강제한다.
@@ -146,7 +148,7 @@ def plan(orig, rows, t):
                 + [txt for _, _, txt in desc_items]
                 + list(words.texts()) + list(nametbl.texts())
                 + list(patch_opt.texts()) + list(crytbl.texts())
-                + list(montbl.texts()))
+                + list(montbl.texts()) + list(lines05.texts()))
     no_risky = set()
     for txt in menu_txt:
         for kind, v in krcodec.parse(txt):
@@ -387,6 +389,13 @@ def main(src, tsv, dst, engine=True):
         for a, kr, n, cap in cover: print(f"   {a:#08x} 「{kr}」: {n}/{cap}")
         raise SystemExit(1)
     print(f"울음소리: {len(crytbl.WORDS)}개 제자리 삽입")
+    # 뱅크 05 대사 — 습격 대사와 용사 편 독백 (lines05.py)
+    rom, lover = lines05.apply(rom, codes, t); rom = bytearray(rom)
+    if lover:
+        print(f"!! 뱅크 05 대사 초과 {len(lover)}개")
+        for a, kr, n, cap in lover: print(f"   {a:#08x} 「{kr[:30]}」: {n}/{cap}")
+        raise SystemExit(1)
+    print(f"뱅크 05 대사: {len(lines05.LINES)}줄 제자리 삽입")
     # 몬스터·화자 이름표 (PROGRESS 4.44)
     rom, mover = montbl.apply(rom, codes, t); rom = bytearray(rom)
     if mover:

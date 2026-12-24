@@ -64,6 +64,55 @@ for _k, _c in enumerate(SENTENCE):
     GLYPHS.append((0x16b25b, _k*2, _c) if _k < 8
                   else (0x16b4c6, (_k-8)*2, _c))
 
+# 「再開」·삭제 확인·전원 안내·「説明」. 위 여섯 라벨만 바꾸고 남겨 둔 것들이라
+# 세이브가 있는 칸을 고르거나 삭제를 누르면 일본어가 그대로 나왔다.
+#
+#   0x16a6d5 / 0x16aa16  타일 12·14   「再開」 (뒤의 것은 붉은 불꽃이 겹친 그림)
+#   0x16ad27 타일 4~ + 0x16af9e 타일 0~   「(삭제)してよろしいですか？」
+#   0x16b71f + 0x16b9dc 타일 0~          「電源を切ってください」
+#   0x16b4c6 타일 11·13                   「説明」
+CONFIRM = "해도 괜찮습니까？"           # 앞의 「삭제」는 라벨과 같은 칸이다
+POWER = "전원을 꺼 주세요"
+for _a, _t, _s in ((0x16a6d5, 12, "계속"), (0x16aa16, 12, "계속"),
+                   (0x16ad27, 4, CONFIRM[:6]), (0x16af9e, 0, CONFIRM[6:]),
+                   (0x16b71f, 0, POWER[:8]), (0x16b9dc, 0, POWER[8:]),
+                   (0x16b4c6, 11, "설명")):
+    GLYPHS += [(_a, _t + 2*_k, _c) for _k, _c in enumerate(_s)]
+
+# 글자 위에 겹쳐 그린 색 (블록, 타일) -> 색번호. 원본 픽셀을 되살린다.
+OVERLAY = {(0x16aa16, 12): 0xE, (0x16aa16, 14): 0xE}
+# 글자를 새로 그리지 않는 칸에 남은 원문 획. 지울 타일 번호.
+# 0x16b9dc 타일 3·19 는 촛불 커서의 왼쪽 끝이라 건드리지 않는다. 그래서 전원
+# 문장은 9자까지다 (10번째 칸이 커서를 덮는다).
+CLEAR = {0x16af9e: (6, 22), 0x16b4c6: (10, 26), 0x16b9dc: (2, 18)}
+
+
+def _draw(buf, addr, tile, ch):
+    """글자 하나를 그린다. buf 는 원본 그림이 든 버퍼다."""
+    g = menufont.render(ch)
+    col = OVERLAY.get((addr, tile))
+    if col is not None:
+        px = gfx.tiles(bytes(buf))
+        for y in range(16):
+            for x in range(16):
+                if px(tile + x//8 + 16*(y//8), y % 8, x % 8) == col: g[y][x] = col
+    menufont.put(buf, tile, g)
+
+
+def _redraw(rom, addr, lst):
+    buf = bytearray(gfx.unpack(bytes(rom), addr))
+    for tile, ch in lst: _draw(buf, addr, tile, ch)
+    for t in CLEAR.get(addr, ()): buf[t*32:t*32+32] = bytes(32)
+    return bytes(buf)
+
+
+def verify(new, orig):
+    """원본에 다시 그린 것과 롬의 블록을 통째로 비교한다."""
+    byblk = {}
+    for addr, tile, ch in GLYPHS: byblk.setdefault(addr, []).append((tile, ch))
+    return [(hex(a), "".join(c for _, c in lst)) for a, lst in byblk.items()
+            if gfx.unpack(bytes(new), a) != _redraw(orig, a, lst)]
+
 
 def block_limit(rom, addr):
     """이 블록이 쓸 수 있는 바이트 수 (다음 블록 시작까지)."""
@@ -86,10 +135,7 @@ def apply(rom, items=None, verbose=False):
         byblk.setdefault(addr, []).append((tile, ch))
     for addr, lst in byblk.items():
         cap = block_limit(bytes(rom), addr)
-        buf = bytearray(gfx.unpack(bytes(rom), addr))
-        for tile, ch in lst:
-            menufont.put(buf, tile, menufont.render(ch))
-        blk = gfx.block(bytes(buf))
+        blk = gfx.block(_redraw(rom, addr, lst))
         if cap is not None and len(blk) > cap:
             raise SystemExit(f"{addr:#08x} {[c for _, c in lst]}: "
                              f"{len(blk)}바이트 > 칸 {cap}")

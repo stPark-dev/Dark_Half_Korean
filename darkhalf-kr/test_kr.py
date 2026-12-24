@@ -140,6 +140,7 @@ def main(rom_path):
             test_battle_tail(rom_path, o)
             test_branch_targets(rom_path, o)
             test_font8_distinct()
+            test_no_leftover(rom_path, o)
 
     test_readable_safe(rom_path)
     test_readable_roundtrip(rom_path)
@@ -357,6 +358,44 @@ def test_word_padding(rom_path, kr_path):
         if kr[a:a+cap+1].count(0xFF) != 1 or kr[a+cap] != 0xFF: ff.append((k, ko))
     check("되읽은 단어 = 한국어 (남는 공백 없음)", not pad, f"{len(pad)}개 예: {pad[:3]}")
     check("0xFF 는 엔트리마다 하나, 원래 자리", not ff, f"{ff[:4]}")
+
+def test_no_leftover(rom_path, kr_path):
+    """대사 추출 범위 밖에 있던 일본어 — 뱅크 05 대사와 세이브 화면 그림 글자."""
+    print("[14] 추출 범위 밖 일본어 — 뱅크 05 대사 · 세이브 화면")
+    import gfx, lines05
+    orig = open(rom_path, 'rb').read(); kr = open(kr_path, 'rb').read()
+    left = [hex(a) for a, _, _ in lines05.LINES
+            if kr[a:a+lines05.cap(orig, a)] == orig[a:a+lines05.cap(orig, a)]]
+    check("뱅크 05 대사 27줄이 전부 번역됨", len(lines05.LINES) == 27 and not left, f"{left}")
+    # <E9>？ 무작위 목록이 가리키는 줄이 LINES 에 빠짐없이 있어야 한다
+    have = {a for a, _, _ in lines05.LINES}
+    refs = set()
+    for lst in (0x05bd2c, 0x05bdd6, 0x05be0d, 0x05be4c, 0x05be83, 0x05beba, 0x05bef7):
+        while (w := orig[lst] | orig[lst+1] << 8) != 0xFFFF:
+            refs.add(0x050000 | w); lst += 2
+    check("무작위 목록의 참조가 전부 표에 있다", refs == have - {0x05bf2c},
+          f"{sorted(map(hex, refs ^ have))}")
+    # 세이브 화면 시트(엔트리 22)에서 일본어가 그려져 있던 16x16 칸
+    JP = [(7, 12), (7, 14), (8, 12), (8, 14)] + [(9, t) for t in range(0, 16, 2)] \
+        + [(10, 0), (10, 2), (10, 4), (12, 11), (12, 13)] \
+        + [(13, t) for t in range(0, 16, 2)] + [(14, 0), (14, 2)]
+    bl = gfx.blocks(orig, 22)
+    same = []
+    for b, t in JP:
+        x, y = gfx.unpack(orig, bl[b]), gfx.unpack(kr, bl[b])
+        if any(x[k*32:k*32+32] == y[k*32:k*32+32] and any(x[k*32:k*32+32])
+               for k in ((t, t+16) if (b, t) == (14, 2)      # 오른쪽 절반은 커서다
+                         else (t, t+1, t+16, t+17))): same.append((b, t))
+    x = gfx.unpack(kr, bl[12])                 # 「고르세요」 뒤 い 의 자투리
+    if any(any(x[k*32:k*32+32]) for k in (10, 26)): same.append((12, 10))
+    check("세이브 화면 그림 글자에 일본어가 없다", not same, f"{same}")
+    # 붙어 있는 상자·화살표는 그대로여야 한다
+    keep = [(10, t) for t in range(7, 16)] + [(14, t) for t in range(3, 10)]
+    hurt = []
+    for b, t in keep:
+        x, y = gfx.unpack(orig, bl[b]), gfx.unpack(kr, bl[b])
+        if any(x[k*32:k*32+32] != y[k*32:k*32+32] for k in (t, t+16)): hurt.append((b, t))
+    check("Yes/No 상자와 화살표는 원본 그대로", not hurt, f"{hurt}")
 
 def test_readable_roundtrip(rom_path):
     """모든 세그먼트에서 '판독문 -> 인코딩'이 원본 바이트와 일치하는지.
