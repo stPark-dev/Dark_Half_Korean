@@ -131,6 +131,8 @@ def main(orig_p, new_p, tsv):
                 (0x009548, 0x009548 + 63),
                 (0x00F200, 0x00F240), (0x00F260, 0x00F2A0),
                 (0x00F300, 0x00F360)]
+    # 텍스트 착지점을 직접 들고 있는 코드의 피연산자 (eejump.CODE_TARGET)
+    ENGINE_R += [(a, a + 2) for a in eejump.CODE_TARGET]
 
     # 메뉴 폰트 블록 (4bpp 압축). 다시 압축하면 길이가 줄어서 블록 안쪽만
     # 바뀌지만, 어디까지 바뀔지는 블록 한도까지다.
@@ -141,7 +143,9 @@ def main(orig_p, new_p, tsv):
     HW_R = patch_hwfont.written_range(orig)
     # 컷신: 타일맵 스트림과 엔트리 28 의 글꼴 블록 12개
     CUT_R = cutscene.written_range(orig)
-    CRY_R = [(crytbl.DATA, crytbl.LIMIT), (montbl.LO, montbl.HI)]
+    import lines05
+    CRY_R = ([(crytbl.DATA, crytbl.LIMIT), (montbl.LO, montbl.HI)]
+             + lines05.written_range(orig))
     MENU_R = []
     for a in {addr for addr, _, _ in patch_menu.GLYPHS}:
         cap = patch_menu.block_limit(orig, a)
@@ -243,13 +247,7 @@ def main(orig_p, new_p, tsv):
 
     # 메뉴 폰트는 압축이라 바이트 비교가 안 된다. 풀어서 타일을 비교한다.
     import gfx, menufont
-    mbad = []
-    for addr, tile, ch in patch_menu.GLYPHS:
-        buf = bytearray(gfx.unpack(bytes(new), addr))
-        want = bytearray(0x400); menufont.put(want, tile, menufont.render(ch))
-        idx = [tile*32 + k for k in range(32)] + [(tile+16)*32 + k for k in range(32)]
-        if any(buf[i] != want[i] for i in idx if i < 0x400):
-            mbad.append((hex(addr), tile, ch))
+    mbad = patch_menu.verify(new, orig)
     print(f"[11] 메뉴 폰트 글리프 {len(patch_menu.GLYPHS)}개: 불일치 {len(mbad)}개"
           + (f" {mbad[:3]}" if mbad else ""))
     fail += len(mbad)
@@ -382,6 +380,18 @@ def main(orig_p, new_p, tsv):
     print(f"[20] 몬스터·화자 이름 {nk}개: 불일치 {len(mnbad)}개"
           + (f" {mnbad[:3]}" if mnbad else ""))
     fail += len(mnbad)
+
+    # [21] 제어 명령의 인자까지 원문과 같은가. 이름표 구간의 <EE> 는 공유 꼬리를
+    # 일부러 옮긴 것이라 [16] 이 본다.
+    import ctrlargs
+    cabad = [x for x in ctrlargs.check(rows, codes, tbl)
+             if not eejump._owned(int(rows[int(x[0])][2], 16))]
+    print(f"[21] 제어 명령 인자: 불일치 {len(cabad)}개" + (f" {cabad[:3]}" if cabad else ""))
+    fail += len(cabad)
+    lbad = lines05.verify(new, orig, codes, tbl)
+    print(f"[22] 뱅크 05 대사 {len(lines05.LINES)}줄: 불일치 {len(lbad)}개"
+          + (f" {lbad[:3]}" if lbad else ""))
+    fail += len(lbad)
 
     print("\n" + ("전부 통과" if not fail else f"실패 {fail}건"))
     return 1 if fail else 0
