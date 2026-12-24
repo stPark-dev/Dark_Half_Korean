@@ -137,6 +137,8 @@ def main(rom_path):
             test_ee_jumps(rom_path, o)
             test_word_padding(rom_path, o)
             test_pad_position(rom_path, o)
+            test_battle_tail(rom_path, o)
+            test_branch_targets(rom_path, o)
 
     test_readable_safe(rom_path)
     test_readable_roundtrip(rom_path)
@@ -239,7 +241,7 @@ def test_pad_position(rom_path, kr_path):
         if not tr.strip(): continue
         toks = krcodec.parse(tr)
         b, at, n = eejump.pad(a, L, tr, codes, tbl)
-        if not n or b[at:at+n] == b"\xed\x24": continue
+        if not n or b[at:at+n] == b"\xed\x24" or b[at] == 0xEE: continue
         off, prev = 0, []
         for k, v in toks:
             if off == at: break
@@ -252,6 +254,61 @@ def test_pad_position(rom_path, kr_path):
     tail = bytes.fromhex("e9213ce937ff")
     check("#1077 꼬리 <E9>！者<E9>７ 보존", kr[0x4e0b7:0x4e0cc].endswith(tail),
           kr[0x4e0b7:0x4e0cc].hex())
+
+# (세그먼트 시작, 명령, 포인터 위치, 원본 착지점, 착지점에 있어야 할 바이트)
+# 선택지·조건 분기가 번역문 중간에 떨어져 엉뚱한 글자가 나오던 곳이다.
+BRANCHES = [
+    (0x41173, "e940", 2, 0x41196, "e942e937"),        # 기도 세이브 「아니오」
+    (0x4312f, "ef1200", 3, 0x4317f, "ef1300"),
+    (0x4312f, "ef1300", 3, 0x43159, "20"),
+    (0x435d2, "e940", 2, 0x43639, "fbeb33f8"),
+    (0x44f91, "ef4b00", 3, 0x44fe4, "a2"),
+    (0x4592d, "e940", 2, 0x459b0, "ed20f201"),
+    (0x45ecf, "e940", 2, 0x45f41, "a2"),
+    (0x4a8a4, "e940", 2, 0x4a9f9, "f20103"),
+    (0x4bb6a, "e200", 3, 0x4bba1, "e90a20e9213c"),
+    (0x085af, "a9", 1, 0x41d17, "20"),                # 엔진 코드 LDA #$1D17
+]
+
+def test_branch_targets(rom_path, kr_path):
+    orig = open(rom_path, 'rb').read(); kr = open(kr_path, 'rb').read()
+    segs = {a: L for a, L, _ in _segments(rom_path)}
+    print("[15] 선택지·조건 분기 착지점")
+    bad = []
+    for want_seg, op, p, t, head in BRANCHES:
+        op, head = bytes.fromhex(op), bytes.fromhex(head)
+        ptr = (t & 0xFFFF).to_bytes(2, "little")
+        if want_seg < 0x40000:
+            at = [want_seg]; seg = (want_seg, 3)
+        else:
+            seg = max((a, segs[a]) for a in segs if a <= want_seg)
+            nth = [i for i in range(seg[0], sum(seg)) if orig[i:i+len(op)] == op]
+            k = next(k for k, i in enumerate(nth) if orig[i+p:i+p+2] == ptr)
+            at = [i for i in range(seg[0], sum(seg)) if kr[i:i+len(op)] == op][k:k+1]
+        got = 0x40000 | kr[at[0]+p] | kr[at[0]+p+1] << 8 if at else 0
+        prev_ok = orig[t-1] >= 0xE0 or kr[got-1] == orig[t-1]
+        if kr[got:got+len(head)] != head or not prev_ok:
+            bad.append((hex(t), hex(got), kr[got-1:got+6].hex()))
+    check(f"분기 {len(BRANCHES)}곳", not bad, f"{len(bad)}곳 {bad}")
+
+def test_battle_tail(rom_path, kr_path):
+    """전투 개시 <E9><12>·<E9><0E> 와 분기 표 <E9>？ 는 종료자 뒤까지 인자다.
+
+    번역이 짧아 그 앞뒤에 채움이 끼면 적 편성을 엉뚱한 데서 읽는다. 11곳이
+    전투에 들어가며 멈췄다 (playtest.py force 로 재현).
+    """
+    orig = open(rom_path, 'rb').read(); kr = open(kr_path, 'rb').read()
+    print("[14] 끝을 넘어 읽는 명령이 원래 자리에 있다")
+    import re
+    n, bad = 0, []
+    for a, L, _ in _segments(rom_path):
+        for m in re.finditer(rb'\xe9[\x12\x0e\x3f]', orig[a:a+L]):
+            n += 1
+            i = a + m.start()
+            # 분기 표의 포인터 값은 착지점을 따라 바뀔 수 있다. 자리만 본다.
+            j = i + 2 if orig[i+1] == 0x3F else a + L
+            if kr[i:j] != orig[i:j] or kr[a+L] != orig[a+L]: bad.append(hex(a))
+    check(f"전투 개시·분기 표 {n}곳 꼬리가 원본과 같은 주소·바이트", n and not bad, f"{len(bad)}곳 {bad}")
 
 def test_word_padding(rom_path, kr_path):
     """단어표의 남는 칸이 화면에 공백으로 찍히지 않아야 한다.

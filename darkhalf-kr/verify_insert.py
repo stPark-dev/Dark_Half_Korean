@@ -131,6 +131,8 @@ def main(orig_p, new_p, tsv):
                 (0x009548, 0x009548 + 63),
                 (0x00F200, 0x00F240), (0x00F260, 0x00F2A0),
                 (0x00F300, 0x00F360)]
+    # 텍스트 착지점을 직접 들고 있는 코드의 피연산자 (eejump.CODE_TARGET)
+    ENGINE_R += [(a, a + 2) for a in eejump.CODE_TARGET]
 
     # 메뉴 폰트 블록 (4bpp 압축). 다시 압축하면 길이가 줄어서 블록 안쪽만
     # 바뀌지만, 어디까지 바뀔지는 블록 한도까지다.
