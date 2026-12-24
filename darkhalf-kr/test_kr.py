@@ -141,6 +141,7 @@ def main(rom_path):
             test_branch_targets(rom_path, o)
             test_font8_distinct()
             test_no_leftover(rom_path, o)
+            test_split_glyphs(o)
 
     test_readable_safe(rom_path)
     test_readable_roundtrip(rom_path)
@@ -396,6 +397,17 @@ def test_no_leftover(rom_path, kr_path):
         x, y = gfx.unpack(orig, bl[b]), gfx.unpack(kr, bl[b])
         if any(x[k*32:k*32+32] != y[k*32:k*32+32] for k in (t, t+16)): hurt.append((b, t))
     check("Yes/No 상자와 화살표는 원본 그대로", not hurt, f"{hurt}")
+
+def test_split_glyphs(kr_path):
+    """<F5><FF>·<F6><FF> 는 둘째 바이트가 종료값과 같아 세그먼트가 거기서 갈린다.
+    번역문에 태그로 남은 그 글리프(#917 側 · #954 予)는 한글이어야 한다."""
+    print("[17] 세그먼트가 갈린 자리의 글리프")
+    import makefont
+    kr = open(kr_path, 'rb').read()
+    for ch, a, seg in (("쪽", 0x2FBFC0, 0x04C846 + 6), ("예", 0x2F7FC0, 0x04CDCC + 24)):
+        check(f"「{ch}」 글리프", kr[a:a+64] == makefont.encode(ch))
+        check(f"「{ch}」 를 부르는 바이트", kr[seg:seg+2] == bytes([0xF6 if ch == "쪽" else 0xF5, 0xFF]),
+              kr[seg:seg+2].hex())
 
 def test_readable_roundtrip(rom_path):
     """모든 세그먼트에서 '판독문 -> 인코딩'이 원본 바이트와 일치하는지.

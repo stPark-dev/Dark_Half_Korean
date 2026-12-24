@@ -324,6 +324,11 @@ def main(src, tsv, dst, engine=True):
     # --- 2) 폰트 ---
     # 설정 화면 칸 맞춤용 쌍둥이 글리프 (같은 글자를 이스케이프 슬롯에도)
     opt_twin = patch_opt.twins(codes, st['reserved_safe'])
+    clash = opt_twin.keys() & pipeline.SPLIT_GLYPHS.keys()
+    if clash:
+        print(f"!! 쌍둥이 글리프와 갈린 글리프가 겹칩니다: {''.join(sorted(clash))}")
+        sys.exit(1)
+    opt_twin = {**opt_twin, **pipeline.SPLIT_GLYPHS}
     pipeline.patch_font(rom, codes, extra=opt_twin.items())
 
     # --- 3) 각 구간 삽입. 전부 제자리(원본 길이)라 포인터를 건드리지 않는다 ---
